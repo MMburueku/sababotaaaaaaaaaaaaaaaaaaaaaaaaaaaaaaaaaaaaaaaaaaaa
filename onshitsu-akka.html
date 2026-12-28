@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>音質悪化マイク</title>
+<style>
+:root{color-scheme:light;--bg:#dfe6ea;--panel:#fff;--ink:#14232e;--sub:#526572;--line:#b4c2cb;--hi:#1f4fd1;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#14202a;--panel:#1d2c38;--ink:#e8eff3;--sub:#9db0bd;--line:#3b4f5e;--hi:#8fb0ff;--on:#10192a}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 system-ui,"Hiragino Sans","Yu Gothic UI",sans-serif}
+main{max-width:560px;margin:auto;padding:20px}
+h1{font-size:26px;margin:8px 0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;margin:12px 0}
+label{display:block;margin:10px 0}
+select,input[type=range]{width:100%;accent-color:var(--hi)}
+select{padding:8px;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+button{font:inherit;padding:8px 14px;border:1px solid var(--hi);border-radius:4px;background:transparent;color:var(--hi);cursor:pointer}
+#go{width:100%;background:var(--hi);color:var(--on);font-size:18px;font-weight:700;padding:14px}
+output{float:right;font-weight:700}
+#big{font-size:64px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+meter{width:100%;height:14px}
+p,li{color:var(--sub)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<main>
+<h1>音質悪化マイク</h1>
+<section>
+<div><span id="big">8</span> kbps</div>
+<input id="br" type="range" min="6" max="64" value="8" aria-label="ビットレート">
+<div class="row">
+<button data-p="64,48,16,1,0">ほぼ普通</button>
+<button data-p="8,12,16,1,0">低ビットレート</button>
+<button data-p="6,8,8,3,5">電波が悪い</button>
+<button data-p="6,4,5,12,15">崩壊</button>
+</div>
+<label>サンプリング周波数 <output></output><input id="sr" type="range" min="3" max="48" value="12" data-u=" kHz"></label>
+<label>ビット深度 <output></output><input id="bit" type="range" min="2" max="16" value="16" data-u=" bit"></label>
+<label>音割れ <output></output><input id="drive" type="range" min="1" max="30" value="1" data-u=" 倍"></label>
+<label>途切れ <output></output><input id="loss" type="range" min="0" max="60" value="0" data-u=" %"></label>
+</section>
+<section>
+<label>使うマイク(本物)<select id="in"></select></label>
+<label>出力先(仮想マイク)<select id="out"></select></label>
+<button id="scan">デバイスを読み込む</button>
+<p id="msg" role="status">最初に「デバイスを読み込む」を押して、マイクを許可してください。</p>
+<button id="go" disabled>開始</button>
+<meter id="lv" min="0" max="1" value="0"></meter>
+</section>
+<section>
+<b>Discordで使う手順</b>
+<ol>
+<li>VB-CABLEをインストールしてPCを再起動する</li>
+<li>このファイルをChromeかEdgeで開く</li>
+<li>出力先で「CABLE Input」を選んで開始する</li>
+<li>Discordの「音声・ビデオ」で入力デバイスを「CABLE Output」にする</li>
+<li>Discordのノイズ抑制はオフにする(加工した音が消されるのを防ぐため)</li>
+</ol>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const ids=['br','sr','bit','drive','loss'];
+let run=null;
+
+function show(){
+  $('big').textContent=$('br').value;
+  document.querySelectorAll('input[data-u]').forEach(e=>e.previousElementSibling.value=e.value+e.dataset.u);
+}
+function setBitrate(){
+  if(run) run.enc.configure({codec:'opus',sampleRate:48000,numberOfChannels:1,bitrate:$('br').value*1000});
+}
+ids.forEach(i=>$(i).oninput=show);
+$('br').onchange=setBitrate;
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{
+  b.dataset.p.split(',').forEach((v,i)=>$(ids[i]).value=v);
+  show();setBitrate();
+});
+show();
+
+$('scan').onclick=async()=>{
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:true});
+    s.getTracks().forEach(t=>t.stop());
+    const list=await navigator.mediaDevices.enumerateDevices();
+    for(const [el,kind] of [['in','audioinput'],['out','audiooutput']]){
+      $(el).replaceChildren(...list.filter(d=>d.kind===kind).map(d=>new Option(d.label||kind,d.deviceId)));
+    }
+    const cable=[...$('out').options].find(o=>/cable input|blackhole|voicemeeter/i.test(o.text));
+    if(cable) $('out').value=cable.value;
+    $('go').disabled=false;
+    $('msg').textContent=cable?'仮想マイクが見つかりました。開始できます。':'仮想マイクが見つかりません。VB-CABLEを入れてから読み込み直してください。スピーカーを選ぶと試聴できます(ハウリング防止にイヤホン推奨)。';
+  }catch(e){$('msg').textContent='マイクを使えません: '+e.message;}
+};
+
+async function stop(){
+  if(!run) return;
+  const r=run;run=null;
+  r.stream.getTracks().forEach(t=>t.stop());
+  if(r.enc.state!=='closed') r.enc.close();
+  if(r.dec.state!=='closed') r.dec.close();
+  await r.ctx.close();
+  $('go').textContent='開始';$('lv').value=0;
+}
+
+async function start(){
+  if(!window.AudioEncoder||!AudioContext.prototype.setSinkId) throw new Error('最新のChromeかEdgeで開いてください');
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:$('in').value},echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  const ctx=new AudioContext({sampleRate:48000});
+  const id=$('out').value;
+  await ctx.setSinkId(id==='default'?'':id);
+  const queue=[];let ready=false,ts=0,held=0,phase=1,left=0,drop=false;
+  const fail=e=>{$('msg').textContent='エラー: '+e.message;stop();};
+  const dec=new AudioDecoder({error:fail,output:a=>{
+    const f=new Float32Array(a.numberOfFrames);
+    a.copyTo(f,{planeIndex:0,format:'f32-planar'});a.close();
+    for(const v of f) queue.push(v);
+    if(queue.length>9600) queue.splice(0,queue.length-4800);
+  }});
+  dec.configure({codec:'opus',sampleRate:48000,numberOfChannels:1});
+  const enc=new AudioEncoder({error:fail,output:c=>dec.decode(c)});
+  const node=ctx.createScriptProcessor(1024,1,1);
+  node.onaudioprocess=e=>{
+    if(!run) return;
+    const inp=e.inputBuffer.getChannelData(0),out=e.outputBuffer.getChannelData(0);
+    const step=$('sr').value*1000/48000,q=2**($('bit').value-1),g=+$('drive').value;
+    const data=new Float32Array(inp.length);
+    for(let i=0;i<inp.length;i++){
+      phase+=step;
+      if(phase>=1){
+        phase-=1;
+        held=Math.round(Math.max(-1,Math.min(1,inp[i]*g))*q)/q;
+      }
+      data[i]=g>1?held*0.6:held;
+    }
+    const a=new AudioData({format:'f32-planar',sampleRate:48000,numberOfFrames:data.length,numberOfChannels:1,timestamp:ts,data});
+    ts+=Math.round(data.length/48000*1e6);
+    enc.encode(a);a.close();
+    if(queue.length>=2048) ready=true;
+    let peak=0;
+    for(let i=0;i<out.length;i++){
+      if(left--<=0){left=2400;drop=Math.random()*100<+$('loss').value;}
+      const v=ready&&queue.length?queue.shift():0;
+      out[i]=drop?0:v;
+      peak=Math.max(peak,Math.abs(out[i]));
+    }
+    if(!queue.length) ready=false;
+    $('lv').value=peak;
+  };
+  run={stream,ctx,enc,dec,node};
+  setBitrate();
+  ctx.createMediaStreamSource(stream).connect(node);
+  node.connect(ctx.destination);
+  $('go').textContent='停止';
+  $('msg').textContent='加工した声を出力中です。このタブは開いたままにしてください。';
+}
+
+$('go').onclick=()=>run?stop():start().catch(e=>{$('msg').textContent='開始できません: '+e.message;});
+$('in').onchange=$('out').onchange=stop;
+</script>
+</body>
+</html>
