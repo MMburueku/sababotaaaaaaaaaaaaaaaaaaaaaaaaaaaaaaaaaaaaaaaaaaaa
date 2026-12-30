@@ -69,7 +69,7 @@ function show(){
   document.querySelectorAll('input[data-u]').forEach(e=>e.previousElementSibling.value=e.value+e.dataset.u);
 }
 function setBitrate(){
-  if(run) run.enc.configure({codec:'opus',sampleRate:48000,numberOfChannels:1,bitrate:$('br').value*1000});
+  if(run) run.enc.configure({codec:'opus',sampleRate:48000,numberOfChannels:1,bitrate:$('br').value*1000,latencyMode:'realtime',opus:{frameDuration:10000}});
 }
 ids.forEach(i=>$(i).oninput=show);
 $('br').onchange=setBitrate;
@@ -106,8 +106,8 @@ async function stop(){
 
 async function start(){
   if(!window.AudioEncoder||!AudioContext.prototype.setSinkId) throw new Error('最新のChromeかEdgeで開いてください');
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:$('in').value},echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-  const ctx=new AudioContext({sampleRate:48000});
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:$('in').value},echoCancellation:false,noiseSuppression:false,autoGainControl:false,latency:0}});
+  const ctx=new AudioContext({sampleRate:48000,latencyHint:'interactive'});
   const id=$('out').value;
   await ctx.setSinkId(id==='default'?'':id);
   const queue=[];let ready=false,ts=0,held=0,phase=1,left=0,drop=false;
@@ -116,11 +116,11 @@ async function start(){
     const f=new Float32Array(a.numberOfFrames);
     a.copyTo(f,{planeIndex:0,format:'f32-planar'});a.close();
     for(const v of f) queue.push(v);
-    if(queue.length>9600) queue.splice(0,queue.length-4800);
+    if(queue.length>2400) queue.splice(0,queue.length-960);
   }});
   dec.configure({codec:'opus',sampleRate:48000,numberOfChannels:1});
   const enc=new AudioEncoder({error:fail,output:c=>dec.decode(c)});
-  const node=ctx.createScriptProcessor(1024,1,1);
+  const node=ctx.createScriptProcessor(512,1,1);
   node.onaudioprocess=e=>{
     if(!run) return;
     const inp=e.inputBuffer.getChannelData(0),out=e.outputBuffer.getChannelData(0);
@@ -137,7 +137,7 @@ async function start(){
     const a=new AudioData({format:'f32-planar',sampleRate:48000,numberOfFrames:data.length,numberOfChannels:1,timestamp:ts,data});
     ts+=Math.round(data.length/48000*1e6);
     enc.encode(a);a.close();
-    if(queue.length>=2048) ready=true;
+    if(queue.length>=960) ready=true;
     let peak=0;
     for(let i=0;i<out.length;i++){
       if(left--<=0){left=2400;drop=Math.random()*100<+$('loss').value;}
